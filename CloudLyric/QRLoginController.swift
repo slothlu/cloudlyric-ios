@@ -83,18 +83,18 @@ final class QRLoginController: ObservableObject {
     }
 
     func restore() {
-        launch {
-            $0.restoring = $0.account == nil
-            defer { if !Task.isCancelled { $0.restoring = false } }
+        launch { controller in
+            controller.restoring = controller.account == nil
+            defer { if !Task.isCancelled { controller.restoring = false } }
             do {
-                guard try await $0.api.hasCredential() else { return }
-                let account = try await $0.api.account()
+                guard try await controller.api.hasCredential() else { return }
+                let account = try await controller.api.account()
                 try Task.checkCancellation()
-                $0.account = account
-                try await $0.api.refreshIfNeeded()
+                controller.account = account
+                try await controller.api.refreshIfNeeded()
             } catch {
                 guard !Task.isCancelled else { return }
-                $0.status = error.localizedDescription
+                controller.status = error.localizedDescription
             }
         }
     }
