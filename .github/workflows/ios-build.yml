@@ -5,15 +5,22 @@ on:
   workflow_dispatch:
 permissions:
   contents: write
-concurrency:
-  group: ios-build
-  cancel-in-progress: true
 jobs:
   build:
     runs-on: macos-26
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
+      - name: Report start
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -uo pipefail
+          gh release view cloudbuild >/dev/null 2>&1 || gh release create cloudbuild --title "Cloud build" --notes "auto" >/dev/null 2>&1 || true
+          printf 'started: %s at %s\n' "${{ github.sha }}" "$(date -u +%H:%M:%S)" > start-notes.md
+          gh release edit cloudbuild --notes-file start-notes.md || true
+          echo started
       - name: Toolchain
         run: |
           ls /Applications | grep -i '^Xcode' || true
