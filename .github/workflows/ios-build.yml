@@ -1,0 +1,124 @@
+name: ios-build
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ios-build
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Toolchain
+        run: |
+          ls /Applications | grep -i '^Xcode' || true
+          xcode-select -p
+          xcodebuild -version
+          sw_vers
+
+      - name: Ensure app icon
+        run: |
+          python3 - <<'PY'
+import os, struct, zlib
+
+path = "CloudLyric/Assets.xcassets/AppIcon.appiconset/AppIcon.png"
+if os.path.exists(path) and os.path.getsize(path) > 1000:
+    print("icon present, keeping it")
+    raise SystemExit
+
+W = H = 1024
+top = (16, 14, 24)
+bot = (48, 38, 63)
+rows = []
+for y in range(H):
+    t = y / (H - 1)
+    c = bytes(int(top[i] + (bot[i] - top[i]) * t) for i in range(3))
+    rows.append(bytearray(c * W))
+
+bars = [(0.46, 0.20), (0.78, 0.36), (0.94, 0.52), (0.70, 0.68), (0.52, 0.84)]
+w = 56
+color = bytes((255, 138, 108))
+for fh, fx in bars:
+    cx = int(W * fx)
+    h = int(H * fh)
+    y0 = (H - h) // 2
+    fill = bytearray(color * w)
+    for y in range(y0, y0 + h):
+        rows[y][cx - w // 2 : cx + w // 2] = fill
+
+raw = b"".join(b"\x00" + bytes(r) for r in rows)
+
+def chunk(tag, data):
+    return tag + struct.pack(">I", len(data)) + data + struct.pack(">I", zlib.crc32(tag + data) & 0xffffffff)
+
+png = b"\x89PNG\r\n\x1a\n"
+png += chunk(b"IHDR", struct.pack(">IIBBBBB", W, H, 8, 2, 0, 0, 0))
+png += chunk(b"IDAT", zlib.compress(raw, 9))
+png += chunk(b"IEND", b"")
+open(path, "wb").write(png)
+print("generated placeholder icon")
+PY
+          file CloudLyric/Assets.xcassets/AppIcon.appiconset/AppIcon.png
+
+      - name: Source hashes
+        run: |
+          git ls-files | grep -E '\.(swift|plist|pbxproj|xcscheme|xcprivacy|json)$' | while read -r f; do
+            printf '%s  %s\n' "$(tr -d '\r' < "$f" | shasum -a 256 | cut -d' ' -f1)" "$f"
+          done
+
+      - name: Archive unsigned build
+        id: build
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          mkdir -p out
+          xcodebuild -project CloudLyric.xcodeproj -scheme CloudLyric \
+            -configuration Release -destination 'generic/platform=iOS' \
+            -archivePath out/CloudLyric.xcarchive \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            CODE_SIGN_ENTITLEMENTS="" DEVELOPMENT_TEAM="" ARCHS=arm64 \
+            2>&1 | tee out/build.log
+
+      - name: Package unsigned IPA
+        if: steps.build.outcome == 'success'
+        run: |
+          set -euo pipefail
+          APP="out/CloudLyric.xcarchive/Products/Applications/CloudLyric.app"
+          test -d "$APP"
+          rm -rf Payload && mkdir Payload
+          cp -R "$APP" Payload/
+          zip -qry CloudLyric-unsigned.ipa Payload
+          ls -lh CloudLyric-unsigned.ipa
+          unzip -l CloudLyric-unsigned.ipa | head -n 25
+
+      - name: Publish result
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          status="${{ steps.build.outcome }}"
+          gh release view cloudbuild >/dev/null 2>&1 || gh release create cloudbuild --title "Cloud build" --notes "auto" >/dev/null
+          gh release delete-asset cloudbuild CloudLyric-unsigned.ipa -y >/dev/null 2>&1 || true
+          {
+            echo "status: $status"
+            echo
+            echo '```'
+            tail -n 300 out/build.log 2>/dev/null || echo "no log"
+            echo '```'
+          } > notes.md
+          gh release edit cloudbuild --notes-file notes.md
+          if [ -f out/build.log ]; then gh release upload cloudbuild out/build.log --clobber >/dev/null; fi
+          if [ "$status" = "success" ] && [ -f CloudLyric-unsigned.ipa ]; then
+            gh release upload cloudbuild CloudLyric-unsigned.ipa --clobber >/dev/null
+          fi
+          echo done
