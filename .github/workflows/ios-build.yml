@@ -20,6 +20,7 @@ jobs:
           xcode-select -p
           xcodebuild -version
           sw_vers
+          df -h . || true
       - name: Ensure app icon
         run: |
           python3 tools/make_icon.py
@@ -32,6 +33,7 @@ jobs:
       - name: Archive unsigned build
         id: build
         continue-on-error: true
+        timeout-minutes: 25
         run: |
           set -o pipefail
           mkdir -p out
@@ -54,8 +56,12 @@ jobs:
           {
             echo "--- out tree ---"
             ls -la out 2>/dev/null || echo "no out dir"
+            echo "--- archive dir ---"
+            ls -la out/CloudLyric.xcarchive/Products 2>/dev/null || echo "no archive products"
             echo "--- app bundles ---"
             find out -maxdepth 6 -type d -name "*.app" 2>/dev/null || echo "no app bundle"
+            echo "--- disk ---"
+            df -h . || true
           } > pkg.txt 2>&1
           if [ "$status" = "success" ]; then
             APP=$(find out -maxdepth 6 -type d -name "CloudLyric.app" 2>/dev/null | head -n 1)
@@ -90,7 +96,7 @@ jobs:
             echo
             echo "### build log tail"
             echo '```'
-            tail -n 200 out/build.log 2>/dev/null || echo "no log"
+            tail -n 400 out/build.log 2>/dev/null || echo "no log"
             echo '```'
           } > notes.md
           gh release edit cloudbuild --notes-file notes.md
