@@ -28,51 +28,12 @@ jobs:
 
       - name: Ensure app icon
         run: |
-          python3 - <<'PY'
-import os, struct, zlib
-
-path = "CloudLyric/Assets.xcassets/AppIcon.appiconset/AppIcon.png"
-if os.path.exists(path) and os.path.getsize(path) > 1000:
-    print("icon present, keeping it")
-    raise SystemExit
-
-W = H = 1024
-top = (16, 14, 24)
-bot = (48, 38, 63)
-rows = []
-for y in range(H):
-    t = y / (H - 1)
-    c = bytes(int(top[i] + (bot[i] - top[i]) * t) for i in range(3))
-    rows.append(bytearray(c * W))
-
-bars = [(0.46, 0.20), (0.78, 0.36), (0.94, 0.52), (0.70, 0.68), (0.52, 0.84)]
-w = 56
-color = bytes((255, 138, 108))
-for fh, fx in bars:
-    cx = int(W * fx)
-    h = int(H * fh)
-    y0 = (H - h) // 2
-    fill = bytearray(color * w)
-    for y in range(y0, y0 + h):
-        rows[y][cx - w // 2 : cx + w // 2] = fill
-
-raw = b"".join(b"\x00" + bytes(r) for r in rows)
-
-def chunk(tag, data):
-    return tag + struct.pack(">I", len(data)) + data + struct.pack(">I", zlib.crc32(tag + data) & 0xffffffff)
-
-png = b"\x89PNG\r\n\x1a\n"
-png += chunk(b"IHDR", struct.pack(">IIBBBBB", W, H, 8, 2, 0, 0, 0))
-png += chunk(b"IDAT", zlib.compress(raw, 9))
-png += chunk(b"IEND", b"")
-open(path, "wb").write(png)
-print("generated placeholder icon")
-PY
+          python3 tools/make_icon.py
           file CloudLyric/Assets.xcassets/AppIcon.appiconset/AppIcon.png
 
       - name: Source hashes
         run: |
-          git ls-files | grep -E '\.(swift|plist|pbxproj|xcscheme|xcprivacy|json)$' | while read -r f; do
+          git ls-files | grep -E '[.](swift|plist|pbxproj|xcscheme|xcprivacy|json)$' | while read -r f; do
             printf '%s  %s\n' "$(tr -d '\r' < "$f" | shasum -a 256 | cut -d' ' -f1)" "$f"
           done
 
@@ -95,11 +56,11 @@ PY
           set -euo pipefail
           APP="out/CloudLyric.xcarchive/Products/Applications/CloudLyric.app"
           test -d "$APP"
-          rm -rf Payload && mkdir Payload
+          rm -rf Payload
+          mkdir Payload
           cp -R "$APP" Payload/
           zip -qry CloudLyric-unsigned.ipa Payload
           ls -lh CloudLyric-unsigned.ipa
-          unzip -l CloudLyric-unsigned.ipa | head -n 25
 
       - name: Publish result
         if: always()
@@ -121,4 +82,4 @@ PY
           if [ "$status" = "success" ] && [ -f CloudLyric-unsigned.ipa ]; then
             gh release upload cloudbuild CloudLyric-unsigned.ipa --clobber >/dev/null
           fi
-          echo done
+          echo published
